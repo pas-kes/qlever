@@ -67,8 +67,8 @@ class SplitLayoutId
       std::numeric_limits<double>::denorm_min();
 
  private:
-  // The actual data: a full 64-bit word of payload, a single byte for the
-  // datatype and the zeroed padding, together 16 bytes.
+  // The actual data: a 64-bit word for the payload and a 64-bit word with the
+  // datatype in its lowest byte, together 16 bytes.
   T bits_;
 
   // `IdRef` can refer to the two members of `bits_` (see its constructor from a
@@ -89,7 +89,7 @@ class SplitLayoutId
 
   // Get the datatype bits.
   [[nodiscard]] constexpr DatatypeType getDatatypeBits() const noexcept {
-    return bits_.datatype_;
+    return bits_.datatype();
   }
 
   // Get the payload bits (without the datatype byte).
@@ -133,11 +133,11 @@ class SplitLayoutId
 
   // Enable the serialization of `SplitLayoutId` in the
   // `ad_utility::serialization` framework by simply copying the 16 raw bytes
-  // (including the zeroed padding). This is much faster than serializing the
-  // datatype and payload separately, especially for large contiguous arrays of
-  // IDs.
+  // (including the 7 zero bytes of the datatype word). This is much faster than
+  // serializing the datatype and payload separately, especially for large
+  // contiguous arrays of IDs.
   //
-  // TODO<pas-kes> This also persists the 7 padding bytes, which a custom
+  // TODO<pas-kes> This also persists the 7 zero bytes, which a custom
   // serialization function will avoid.
   template <typename U>
   friend void allowTrivialSerialization(SplitLayoutId, U);
@@ -178,8 +178,9 @@ class SplitLayoutId
 
   // Private constructor from the bit representation, which is used in the
   // implementation of the static factory methods `fromBits()` etc. The bit
-  // representation always has zeroed padding bytes, so that all valid
-  // `SplitLayoutId`s have a deterministic byte representation.
+  // representation always sets the upper 7 bytes of the datatype word to zero,
+  // so that all valid `SplitLayoutId`s have a deterministic byte
+  // representation.
   constexpr explicit SplitLayoutId(T bits) : bits_{bits} {
     // A `SplitLayoutId` consists of its bits only, without additional bytes.
     static_assert(sizeof(SplitLayoutId) == sizeof(T));

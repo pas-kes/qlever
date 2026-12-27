@@ -29,7 +29,7 @@ TEST(SplitLayoutIdBitRepresentationTest, construction) {
   constexpr int idValue = 42;
   auto [datatype, payload] = getBitsCompat(Id::makeFromInt(idValue));
   const SplitLayoutIdBitRepresentation representation{datatype, payload};
-  EXPECT_EQ(static_cast<Datatype>(representation.datatype_), Datatype::Int);
+  EXPECT_EQ(static_cast<Datatype>(representation.datatype()), Datatype::Int);
   EXPECT_EQ(representation.payload_, static_cast<uint64_t>(idValue));
 }
 
@@ -44,8 +44,9 @@ TEST(SplitLayoutIdBitRepresentationTest, bytesAreDeterministic) {
   auto paddingIsZero = [&memory](auto makeRep) {
     memory.fill(0xAB);
     new (memory.data()) Rep{makeRep()};
-    auto padding = memory.begin() + offsetof(Rep, padding_);
-    return std::all_of(padding, padding + sizeof(Rep::padding_),
+    // The lowest byte of the word is the datatype, the other 7 are the padding.
+    auto padding = memory.begin() + offsetof(Rep, datatype_) + 1;
+    return std::all_of(padding, memory.end(),
                        [](unsigned char byte) { return byte == 0; });
   };
   EXPECT_TRUE(paddingIsZero([] { return Rep{3, 42}; }));
@@ -106,7 +107,7 @@ TEST(SplitLayoutIdBitRepresentationTest, incremented) {
   auto [datatype, payload] = getBitsCompat(Id::makeFromInt(idValue));
   const SplitLayoutIdBitRepresentation representation{datatype, payload};
   const auto incremented = representation.incremented();
-  EXPECT_EQ(static_cast<Datatype>(incremented.datatype_), Datatype::Int);
+  EXPECT_EQ(static_cast<Datatype>(incremented.datatype()), Datatype::Int);
   EXPECT_EQ(incremented.payload_, static_cast<uint64_t>(idValue) + 1);
 
   // The maximal payload carries into the datatype.
@@ -119,7 +120,7 @@ TEST(SplitLayoutIdBitRepresentationTest, incremented) {
       static_cast<uint8_t>(Datatype::Int),
       std::numeric_limits<uint64_t>::max()};
   const auto carried = maxPayload.incremented();
-  EXPECT_EQ(carried.datatype_, static_cast<uint8_t>(Datatype::Int) + 1);
+  EXPECT_EQ(carried.datatype(), static_cast<uint8_t>(Datatype::Int) + 1);
   EXPECT_EQ(carried.payload_, 0u);
 }
 
@@ -145,4 +146,12 @@ TEST(SplitLayoutIdBitRepresentationTest, hash) {
   EXPECT_EQ(set.size(), 2u);
   EXPECT_TRUE(set.contains(Rep{4, 42}));
   EXPECT_FALSE(set.contains(Rep{3, 43}));
+
+  // An `IdRef` only writes the datatype byte, so the other bytes of the word
+  // must not matter.
+  Rep onlyByteWritten{3, 42};
+  onlyByteWritten.datatype_ |= 0xAB00;
+  EXPECT_EQ(onlyByteWritten, (Rep{3, 42}));
+  EXPECT_EQ(hash(onlyByteWritten), hash(Rep{3, 42}));
+  EXPECT_TRUE(set.contains(onlyByteWritten));
 }

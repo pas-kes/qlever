@@ -10,7 +10,6 @@
 #ifndef QLEVER_SRC_ENGINE_IDTABLE_SPLITLAYOUT_SPLITLAYOUTIDBITREPRESENTATION_H
 #define QLEVER_SRC_ENGINE_IDTABLE_SPLITLAYOUT_SPLITLAYOUTIDBITREPRESENTATION_H
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -18,10 +17,9 @@
 #include <ostream>
 #include <string>
 #include <type_traits>
+#include <utility>
 
 #include "backports/three_way_comparison.h"
-#include "util/BitUtils.h"
-#include "util/DefaultedHash.h"
 
 namespace columnBasedIdTable::splitLayout {
 
@@ -36,25 +34,15 @@ struct SplitLayoutIdBitRepresentation {
   using DatatypeType = uint8_t;
 
   PayloadType payload_;
-  DatatypeType datatype_;
 
-  // The number of bytes of the two data members above, and the number of bytes
-  // that fill a bit representation up to a multiple of the alignment of the
-  // payload.
-  static constexpr size_t numSemanticallyUsedBytes =
-      sizeof(PayloadType) + sizeof(DatatypeType);
-  static_assert(numSemanticallyUsedBytes == 9);
-
-  static constexpr size_t numPaddingBytes =
-      ad_utility::alignUp(numSemanticallyUsedBytes, alignof(PayloadType)) -
-      numSemanticallyUsedBytes;
-  static_assert(numPaddingBytes == 7);
-
-  // Explicit padding bytes, always set to zero by the constructor below, so
-  // that the bytes of a bit representation are deterministic (e.g. for writing
-  // them to disk). With them, the layout is the same as the one of the upcoming
-  // `SplitLayoutId`.
-  std::array<uint8_t, numPaddingBytes> padding_;
+  // The datatype byte in the lowest byte of a full word, the constructor below
+  // sets the other 7 bytes to zero. On little endian, the 16 bytes in memory
+  // are the same as with a datatype byte followed by 7 zero bytes of padding.
+  //
+  // NOTE: A word instead of a byte and an array of padding bytes, so that the
+  // compiler can keep a bit representation in two registers instead of writing
+  // it to the stack with one store per member.
+  PayloadType datatype_;
 
   // Default construction of an uninitialized bit representation, like for an
   // `Id`.
@@ -62,7 +50,7 @@ struct SplitLayoutIdBitRepresentation {
 
   constexpr SplitLayoutIdBitRepresentation(DatatypeType datatype,
                                            PayloadType payload)
-      : payload_{payload}, datatype_{datatype}, padding_{} {}
+      : payload_{payload}, datatype_{datatype} {}
 
   QL_DEFINE_CUSTOM_THREEWAY_OPERATOR_LOCAL_CONSTEXPR(
       SplitLayoutIdBitRepresentation)
@@ -75,13 +63,13 @@ struct SplitLayoutIdBitRepresentation {
   // their declaration, so first the `payload_`.
   [[nodiscard]] constexpr ql::strong_ordering compareThreeWay(
       const SplitLayoutIdBitRepresentation& other) const {
-    return compareThreeWay(datatype_, payload_, other.datatype_,
+    return compareThreeWay(datatype(), payload_, other.datatype(),
                            other.payload_);
   }
 
   // The same on the datatype and the payload directly. Also used by `IdRef`,
   // which reads them from two arrays and must not build a bit representation
-  // first (zeroing the `padding_` costs stores on the stack).
+  // first (writing the whole `datatype_` word costs stores on the stack).
   [[nodiscard]] static constexpr ql::strong_ordering compareThreeWay(
       DatatypeType typeA, PayloadType payloadA, DatatypeType typeB,
       PayloadType payloadB) {
@@ -89,15 +77,19 @@ struct SplitLayoutIdBitRepresentation {
                           : ql::compareThreeWay(payloadA, payloadB);
   }
 
+  // The datatype byte.
+  //
+  // NOTE: Always read the datatype with this function. An `IdRef` only writes
+  // the lowest byte of `datatype_`, so the other bytes are not zero if the `Id`
+  // was not initialized before.
+  [[nodiscard]] constexpr DatatypeType datatype() const {
+    return static_cast<DatatypeType>(datatype_);
+  }
+
   // Equal iff the datatype and the payload are equal, like `compareThreeWay`
   // above.
-  //
-  // NOTE: Not defaulted, because a defaulted equality would also compare the
-  // `padding_` in C++20, but only the listed members with the C++17 macro
-  // (`QL_DEFINE_DEFAULTED_EQUALITY_OPERATOR_LOCAL`), and both modes must
-  // behave the same.
   constexpr bool operator==(const SplitLayoutIdBitRepresentation& other) const {
-    return isEqual(datatype_, payload_, other.datatype_, other.payload_);
+    return isEqual(datatype(), payload_, other.datatype(), other.payload_);
   }
 
   // The same on the datatype and the payload directly, like the static
@@ -135,19 +127,21 @@ struct SplitLayoutIdBitRepresentation {
   // `ValueId`.
   [[nodiscard]] constexpr SplitLayoutIdBitRepresentation incremented() const {
     if (payload_ == std::numeric_limits<PayloadType>::max()) {
-      return {static_cast<DatatypeType>(datatype_ + 1), 0};
+      return {static_cast<DatatypeType>(datatype() + 1), 0};
     }
-    return {datatype_, payload_ + 1};
+    return {datatype(), payload_ + 1};
   }
 
   // Enable hashing in abseil (required by `ad_utility::HashSet` and
   // `ad_utility::HashMap`).
-  QL_DEFINE_DEFAULTED_HASH_OF_SUBSET(SplitLayoutIdBitRepresentation,
-                                     QL_HASHED(payload_, datatype_),
-                                     QL_NOT_HASHED(padding_))
+  template <typename H>
+  friend H AbslHashValue(H hashState,
+                         const SplitLayoutIdBitRepresentation& rep) {
+    return H::combine(std::move(hashState), rep.payload_, rep.datatype());
+  }
 
   // The bit representation can be serialized by simply copying its bytes
-  // (including the zeroed padding).
+  // (including the 7 zero bytes of `datatype_`).
   template <typename U>
   friend std::true_type allowTrivialSerialization(
       SplitLayoutIdBitRepresentation, U);
@@ -157,7 +151,7 @@ struct SplitLayoutIdBitRepresentation {
   template <typename Sink>
   friend void AbslStringify(Sink& sink,
                             const SplitLayoutIdBitRepresentation& rep) {
-    sink.Append(std::to_string(rep.datatype_));
+    sink.Append(std::to_string(rep.datatype()));
     sink.Append(":");
     sink.Append(std::to_string(rep.payload_));
   }
@@ -165,13 +159,12 @@ struct SplitLayoutIdBitRepresentation {
   // This operator is only used for debugging and testing.
   friend std::ostream& operator<<(std::ostream& ostr,
                                   const SplitLayoutIdBitRepresentation& rep) {
-    return ostr << static_cast<int>(rep.datatype_) << ':' << rep.payload_;
+    return ostr << static_cast<int>(rep.datatype()) << ':' << rep.payload_;
   }
 };
 
-// The `payload_` is followed by the `datatype_` and the explicit padding up to
-// the size of two payloads, and there are no bytes that the compiler adds
-// implicitly (and leaves uninitialized).
+// The `payload_` is followed by the `datatype_` word, and there are no bytes
+// that the compiler adds implicitly (and leaves uninitialized).
 static_assert(offsetof(SplitLayoutIdBitRepresentation, payload_) == 0);
 static_assert(offsetof(SplitLayoutIdBitRepresentation, datatype_) ==
               sizeof(SplitLayoutIdBitRepresentation::PayloadType));
@@ -191,7 +184,7 @@ struct std::hash<
     using PayloadType = columnBasedIdTable::splitLayout::
         SplitLayoutIdBitRepresentation::PayloadType;
     return std::hash<PayloadType>{}(
-        rep.payload_ ^ (static_cast<PayloadType>(rep.datatype_) << 56));
+        rep.payload_ ^ (static_cast<PayloadType>(rep.datatype()) << 56));
   }
 };
 
