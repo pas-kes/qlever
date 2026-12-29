@@ -68,8 +68,7 @@ struct SplitLayoutIdBitRepresentation {
   }
 
   // The same on the datatype and the payload directly. Also used by `IdRef`,
-  // which reads them from two arrays and must not build a bit representation
-  // first (writing the whole `datatype_` word costs stores on the stack).
+  // which reads them from two arrays.
   [[nodiscard]] static constexpr ql::strong_ordering compareThreeWay(
       DatatypeType typeA, PayloadType payloadA, DatatypeType typeB,
       PayloadType payloadB) {
