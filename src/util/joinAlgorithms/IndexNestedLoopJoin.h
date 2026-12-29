@@ -7,6 +7,7 @@
 
 #include <gtest/gtest_prod.h>
 
+#include <utility>
 #include <vector>
 
 #include "engine/CallFixedSize.h"
@@ -263,28 +264,90 @@ class IndexNestedLoopJoin {
 
  private:
   FRIEND_TEST(IndexNestedLoopJoin, matchLeftStopsEarlyAndResumes);
+  FRIEND_TEST(IndexNestedLoopJoin, matchLeftWithLocalVocab);
+  FRIEND_TEST(IndexNestedLoopJoin, matchLeftFindsAllDuplicates);
 
-  // Like `ql::ranges::equal_range(begin, end, id)`, but with one three-way
-  // comparison per step instead of the two calls `*mid < id` and `id < *mid`,
-  // which GCC does not merge into one comparison of the bits.
+  // A range of rows, from the first index to the second index (exclusive).
+  using RowRange = std::pair<size_t, size_t>;
+
+  // Return the rows from `lower` to `upper` (exclusive) that are equal to `id`,
+  // for all datatypes. The rows have to be sorted, and `begin` points to row 0.
+  //
+  // NOTE: In a separate function, see `equalRange` below.
   template <typename It>
-  static ql::ranges::subrange<It> equalRange(It begin, It end, Id id) {
-    auto count = end - begin;
-    while (count > 0) {
-      auto half = count / 2;
-      It mid = begin + half;
-      auto order = ql::compareThreeWay(*mid, id);
-      if (order < 0) {
-        begin = mid + 1;
-        count -= half + 1;
-      } else if (order > 0) {
-        count = half;
+  AD_NO_INLINE static RowRange equalRangeGeneral(It begin, size_t lower,
+                                                 size_t upper, Id id) {
+    auto range = ql::ranges::equal_range(begin + lower, begin + upper, id);
+    return {range.begin() - begin, range.end() - begin};
+  }
+
+  // Same as `equalRangeGeneral`, but faster if it is already known that the row
+  // `match` is equal to `id`. The `id` must not be a `LocalVocabIndex`.
+  //
+  // NOTE: In a separate function, see `equalRange` below. It returns indices,
+  // because two iterators of a column with the split layout don't fit into the
+  // registers for a result, so they would be written to the stack.
+  template <typename It>
+  AD_NO_INLINE static RowRange equalRangeAroundMatch(It begin, size_t lower,
+                                                     size_t match, size_t upper,
+                                                     Id id) {
+    // The rows from `first` to `last` (exclusive) are known to be equal.
+    size_t first = match;
+    size_t last = match + 1;
+    while (lower < first) {
+      size_t mid = (lower + first) / 2;
+      if (begin[mid].getDatatype() == Datatype::LocalVocabIndex) [[unlikely]] {
+        return equalRangeGeneral(begin, lower, upper, id);
+      }
+      if (begin[mid].compareWithoutLocalVocab(id) < 0) {
+        lower = mid + 1;
       } else {
-        return {ql::ranges::lower_bound(begin, mid, id),
-                ql::ranges::upper_bound(mid + 1, begin + count, id)};
+        first = mid;
       }
     }
-    return {begin, begin};
+    while (last < upper) {
+      size_t mid = (last + upper) / 2;
+      if (begin[mid].getDatatype() == Datatype::LocalVocabIndex) [[unlikely]] {
+        return equalRangeGeneral(begin, first, upper, id);
+      }
+      if (begin[mid].compareWithoutLocalVocab(id) > 0) {
+        upper = mid;
+      } else {
+        last = mid + 1;
+      }
+    }
+    return {first, last};
+  }
+
+  // Same as `equalRangeGeneral`, but faster if only a few of the `Id`s are of
+  // type `LocalVocabIndex`.
+  //
+  // NOTE: The loop only compares bits and never calls a function that returns
+  // to the loop. For a `LocalVocabIndex` or a match, a separate function
+  // searches the remaining rows. With a call inside of the loop, the bounds of
+  // the search have to survive the call. When `matchLeft` is inlined into a
+  // large function, GCC then keeps them on the stack, and each step has to wait
+  // for a store and a load.
+  template <typename It>
+  static RowRange equalRange(It begin, size_t lower, size_t upper, Id id) {
+    if (id.getDatatype() == Datatype::LocalVocabIndex) [[unlikely]] {
+      return equalRangeGeneral(begin, lower, upper, id);
+    }
+    while (lower < upper) {
+      size_t mid = (lower + upper) / 2;
+      if (begin[mid].getDatatype() == Datatype::LocalVocabIndex) [[unlikely]] {
+        return equalRangeGeneral(begin, lower, upper, id);
+      }
+      auto order = begin[mid].compareWithoutLocalVocab(id);
+      if (order < 0) {
+        lower = mid + 1;
+      } else if (order > 0) {
+        upper = mid;
+      } else {
+        return equalRangeAroundMatch(begin, lower, mid, upper, id);
+      }
+    }
+    return {lower, lower};
   }
 
   // Check which entries in `rightTable` match entries in `leftTable`, and
@@ -315,15 +378,13 @@ class IndexNestedLoopJoin {
           for (const auto& [rightId, leftCol] :
                ::ranges::views::zip(rightRow, leftColumns)) {
             AD_EXPENSIVE_CHECK(!rightId.isUndefined());
-            auto currentStart = leftCol.begin() + leftOffset;
-            auto subrange =
-                equalRange(currentStart, currentStart + leftSize, rightId);
-            leftSize = ql::ranges::size(subrange);
-            if (subrange.empty()) {
+            auto [lower, upper] = equalRange(leftCol.begin(), leftOffset,
+                                             leftOffset + leftSize, rightId);
+            leftSize = upper - lower;
+            if (leftSize == 0) {
               break;
             }
-            leftOffset =
-                ql::ranges::distance(leftCol.begin(), subrange.begin());
+            leftOffset = lower;
           }
           matchTracker.track(leftOffset, leftSize, rightIdx);
           if (matchTracker.isFull()) {

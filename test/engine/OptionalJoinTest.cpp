@@ -1754,22 +1754,25 @@ TEST(OptionalJoin, indexNestedLoopJoinWithEmptyRightBlocks) {
 // The test is in the namespace of `IndexNestedLoopJoin`, because it is a friend
 // of that class (see the `FRIEND_TEST` there).
 namespace joinAlgorithms::indexNestedLoop {
+namespace {
+// The arguments `offset`, `size` and `rightIndex` of a call to `track`.
+using TrackCall = std::array<size_t, 3>;
+// A tracker that records all calls to `track` and is full once it has
+// `capacity_` calls that were not yet consumed by the test.
+struct Tracker {
+  std::vector<TrackCall> tracked_;
+  size_t capacity_;
+  void track(size_t offset, size_t size, size_t rightIndex) {
+    tracked_.push_back({offset, size, rightIndex});
+  }
+  bool isFull() const { return tracked_.size() >= capacity_; }
+};
+}  // namespace
+
 // Test that `matchLeft` stops right after a row for which the tracker is full,
 // returns the index of the next row, and continues from that row if it is
 // passed as `beginIdx`.
 TEST(IndexNestedLoopJoin, matchLeftStopsEarlyAndResumes) {
-  // The arguments `offset`, `size` and `rightIndex` of a call to `track`.
-  using TrackCall = std::array<size_t, 3>;
-  // A tracker that records all calls to `track` and is full once it has
-  // `capacity_` calls that were not yet consumed by the test.
-  struct Tracker {
-    std::vector<TrackCall> tracked_;
-    size_t capacity_;
-    void track(size_t offset, size_t size, size_t rightIndex) {
-      tracked_.push_back({offset, size, rightIndex});
-    }
-    bool isFull() const { return tracked_.size() >= capacity_; }
-  };
   auto left = makeIdTableFromVector({{1}, {2}, {2}, {3}});
   auto right = makeIdTableFromVector({{2}, {0}, {3}, {2}, {1}});
   auto leftView = left.asStaticView<1>();
@@ -1818,5 +1821,87 @@ TEST(IndexNestedLoopJoin, matchLeftStopsEarlyAndResumes) {
         matchLeft(tracker, 6),
         ::testing::HasSubstr("beginIdx <= rightTable.size()"));
   }
+}
+
+// Test that `matchLeft` finds the matches in a column with integers, words from
+// the vocabulary, and words from a local vocabulary.
+TEST(IndexNestedLoopJoin, matchLeftWithLocalVocab) {
+  // The vocabulary has `<a>` and `<c>`, but not `<b>` and `<d>`.
+  auto* qec = getQec("<a> <a> <c>");
+  auto getId = makeGetId(qec->getIndex());
+  Id a = getId("<a>");
+  Id c = getId("<c>");
+  LocalVocab leftVocab = makeLocalVocab();
+  LocalVocab rightVocab = makeLocalVocab();
+  auto local = [qec](LocalVocab& vocab, const std::string& word) {
+    return Id::makeFromLocalVocabIndex(vocab.getIndexAndAddIfNotContained(
+        localVocabEntryFromStringRepresentation(word,
+                                                qec->getLocalVocabContext())));
+  };
+  Id b = local(leftVocab, "<b>");
+  auto left = makeIdTableFromVector({{1}, {2}, {2}, {a}, {b}, {b}, {c}, {c}},
+                                    &Id::makeFromInt);
+  // The `<b>` of the right side is from another local vocabulary, and `3` and
+  // `<d>` have no match.
+  auto right = makeIdTableFromVector({{c},
+                                      {local(rightVocab, "<b>")},
+                                      {3},
+                                      {a},
+                                      {2},
+                                      {local(rightVocab, "<d>")},
+                                      {1}},
+                                     &Id::makeFromInt);
+  Tracker tracker{{}, std::numeric_limits<size_t>::max()};
+  IndexNestedLoopJoin::matchLeft(
+      tracker, left.asStaticView<1>(), right.asStaticView<1>(),
+      std::make_shared<ad_utility::CancellationHandle<>>());
+  EXPECT_EQ(tracker.tracked_, (std::vector<TrackCall>{{6, 2, 0},
+                                                      {4, 2, 1},
+                                                      {0, 0, 2},
+                                                      {3, 1, 3},
+                                                      {1, 2, 4},
+                                                      {0, 0, 5},
+                                                      {0, 1, 6}}));
+}
+
+// Test that `matchLeft` finds all rows with the same value, for all
+// combinations of up to 5 smaller, equal, and larger rows. The neighbors are
+// integers or words from a local vocabulary.
+TEST(IndexNestedLoopJoin, matchLeftFindsAllDuplicates) {
+  auto* qec = getQec("<a> <a> <c>");
+  LocalVocab localVocab = makeLocalVocab();
+  auto local = [qec, &localVocab](const std::string& word) {
+    return Id::makeFromLocalVocabIndex(localVocab.getIndexAndAddIfNotContained(
+        localVocabEntryFromStringRepresentation(word,
+                                                qec->getLocalVocabContext())));
+  };
+  auto check = [](Id smaller, Id equal, Id larger) {
+    auto right = makeIdTableFromVector({{equal}});
+    for (size_t numSmaller = 0; numSmaller <= 5; ++numSmaller) {
+      for (size_t numEqual = 1; numEqual <= 5; ++numEqual) {
+        for (size_t numLarger = 0; numLarger <= 5; ++numLarger) {
+          IdTable left{1, makeAllocator()};
+          for (const auto& [count, id] :
+               {std::pair{numSmaller, smaller}, std::pair{numEqual, equal},
+                std::pair{numLarger, larger}}) {
+            for (size_t i = 0; i < count; ++i) {
+              left.push_back({id});
+            }
+          }
+          Tracker tracker{{}, std::numeric_limits<size_t>::max()};
+          IndexNestedLoopJoin::matchLeft(
+              tracker, left.asStaticView<1>(), right.asStaticView<1>(),
+              std::make_shared<ad_utility::CancellationHandle<>>());
+          EXPECT_EQ(tracker.tracked_,
+                    (std::vector<TrackCall>{{numSmaller, numEqual, 0}}))
+              << numSmaller << ' ' << numEqual << ' ' << numLarger;
+        }
+      }
+    }
+  };
+  check(Id::makeFromInt(1), Id::makeFromInt(2), Id::makeFromInt(3));
+  // `<c>` is in the vocabulary, `<b>` and `<d>` are not.
+  Id c = makeGetId(qec->getIndex())("<c>");
+  check(local("<b>"), c, local("<d>"));
 }
 }  // namespace joinAlgorithms::indexNestedLoop
