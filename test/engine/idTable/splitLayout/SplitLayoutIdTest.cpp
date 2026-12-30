@@ -39,13 +39,14 @@ constexpr SplitLayoutIdBitRepresentation makeBits(Datatype datatype,
 // Every bit pattern is the payload of a valid `double`.
 auto bitsGenerator = ad_utility::SlowRandomIntGenerator<uint64_t>();
 
-// Whether `a` and `b` have the same bytes, including the padding.
+// Whether `a` and `b` have the same bytes, including the 7 zero bytes of the
+// datatype word.
 bool bytesEqual(SplitLayoutId a, SplitLayoutId b) {
   return std::memcmp(&a, &b, sizeof(SplitLayoutId)) == 0;
 }
 }  // namespace
 
-// Test the layout: a full 64-bit payload word and one byte for the datatype,
+// Test the layout: a full 64-bit payload word and 8 bits for the datatype,
 // which are kept apart in the bit representation, and the ranges of the
 // integers and the indices that follow from it.
 TEST(SplitLayoutId, layout) {
@@ -100,12 +101,12 @@ TEST(SplitLayoutId, makeFromDoubleIsLossless) {
 }
 
 // Test that the bytes of an `Id` are completely determined by its payload and
-// datatype (the padding is always zero), because the serialization copies the
-// raw bytes.
+// datatype (the other 7 bytes of the datatype word are always zero), because
+// the serialization copies the raw bytes.
 TEST(SplitLayoutId, byteRepresentation) {
-  // 8 bytes payload + 1 byte datatype + 7 bytes explicit padding.
+  // One word for the payload and one word for the datatype.
   static_assert(sizeof(SplitLayoutId) == 16);
-  // The compiler doesn't insert any further (uninitialized) padding.
+  // The compiler doesn't insert any (uninitialized) padding.
   static_assert(std::has_unique_object_representations_v<SplitLayoutId>);
 
   // The same `Id`, created in different ways, has the same bytes.

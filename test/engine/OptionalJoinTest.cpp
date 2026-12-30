@@ -1831,24 +1831,23 @@ TEST(IndexNestedLoopJoin, matchLeftWithLocalVocab) {
   auto getId = makeGetId(qec->getIndex());
   Id a = getId("<a>");
   Id c = getId("<c>");
-  LocalVocab leftVocab = makeLocalVocab();
-  LocalVocab rightVocab = makeLocalVocab();
-  auto local = [qec](LocalVocab& vocab, const std::string& word) {
-    return Id::makeFromLocalVocabIndex(vocab.getIndexAndAddIfNotContained(
-        localVocabEntryFromStringRepresentation(word,
-                                                qec->getLocalVocabContext())));
+  auto entry = [qec](const std::string& word) {
+    return localVocabEntryFromStringRepresentation(word,
+                                                   qec->getLocalVocabContext());
   };
-  Id b = local(leftVocab, "<b>");
+  auto leftLocal = makeGetLocalVocabId();
+  auto rightLocal = makeGetLocalVocabId();
+  Id b = leftLocal(entry("<b>"));
   auto left = makeIdTableFromVector({{1}, {2}, {2}, {a}, {b}, {b}, {c}, {c}},
                                     &Id::makeFromInt);
   // The `<b>` of the right side is from another local vocabulary, and `3` and
   // `<d>` have no match.
   auto right = makeIdTableFromVector({{c},
-                                      {local(rightVocab, "<b>")},
+                                      {rightLocal(entry("<b>"))},
                                       {3},
                                       {a},
                                       {2},
-                                      {local(rightVocab, "<d>")},
+                                      {rightLocal(entry("<d>"))},
                                       {1}},
                                      &Id::makeFromInt);
   Tracker tracker{{}, std::numeric_limits<size_t>::max()};
@@ -1869,11 +1868,9 @@ TEST(IndexNestedLoopJoin, matchLeftWithLocalVocab) {
 // integers or words from a local vocabulary.
 TEST(IndexNestedLoopJoin, matchLeftFindsAllDuplicates) {
   auto* qec = getQec("<a> <a> <c>");
-  LocalVocab localVocab = makeLocalVocab();
-  auto local = [qec, &localVocab](const std::string& word) {
-    return Id::makeFromLocalVocabIndex(localVocab.getIndexAndAddIfNotContained(
-        localVocabEntryFromStringRepresentation(word,
-                                                qec->getLocalVocabContext())));
+  auto local = [qec, getId = makeGetLocalVocabId()](const std::string& word) {
+    return getId(localVocabEntryFromStringRepresentation(
+        word, qec->getLocalVocabContext()));
   };
   auto check = [](Id smaller, Id equal, Id larger) {
     auto right = makeIdTableFromVector({{equal}});

@@ -273,12 +273,26 @@ class IndexNestedLoopJoin {
   // Return the rows from `lower` to `upper` (exclusive) that are equal to `id`,
   // for all datatypes. The rows have to be sorted, and `begin` points to row 0.
   //
-  // NOTE: In a separate function, see `equalRange` below.
+  // NOTE: In a separate function, see `equalRange` below. Not implemented with
+  // `ql::ranges::equal_range`, because it needs up to two comparisons per
+  // step, and a comparison with a `LocalVocabIndex` is expensive.
   template <typename It>
   AD_NO_INLINE static RowRange equalRangeGeneral(It begin, size_t lower,
                                                  size_t upper, Id id) {
-    auto range = ql::ranges::equal_range(begin + lower, begin + upper, id);
-    return {range.begin() - begin, range.end() - begin};
+    while (lower < upper) {
+      size_t mid = (lower + upper) / 2;
+      auto order = ql::compareThreeWay(begin[mid], id);
+      if (order < 0) {
+        lower = mid + 1;
+      } else if (order > 0) {
+        upper = mid;
+      } else {
+        auto first = ql::ranges::lower_bound(begin + lower, begin + mid, id);
+        auto last = ql::ranges::upper_bound(begin + mid + 1, begin + upper, id);
+        return {first - begin, last - begin};
+      }
+    }
+    return {lower, lower};
   }
 
   // Same as `equalRangeGeneral`, but faster if it is already known that the row

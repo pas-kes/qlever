@@ -37,8 +37,8 @@ class SplitLayoutId
   using IdBase::fromBits;
 
   // ___________________________________________________________________________
-  // The layout: a full 64-bit word for the payload and one byte for the
-  // datatype.
+  // The layout: a full 64-bit word for the payload, and 8 bits for the datatype
+  // in the lowest byte of a second word.
 
   static constexpr DatatypeType numDatatypeBits = 8;
   static constexpr PayloadType numDataBits = 64;

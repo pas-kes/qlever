@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <random>
@@ -122,7 +123,7 @@ class SparqlExpressionIdBenchmark : public BenchmarkInterface {
  public:
   std::string name() const final {
     return "SPARQL expressions that pass Ids by value (filters, type checks, "
-           "dates, and aggregates)";
+           "dates, and aggregates), and ORDER BY";
   }
 
   BenchmarkResults runAllBenchmarks() final {
