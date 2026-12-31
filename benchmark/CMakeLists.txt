@@ -50,6 +50,8 @@ if (NOT _NO_BENCHMARK)
 
     addAndLinkBenchmark(IdRefCompareBenchmark engine testUtil)
 
+    addAndLinkBenchmark(IndexNestedLoopJoinBenchmark engine testUtil gtest gmock)
+
     addAndLinkBenchmark(AllocatorWithLimitBenchmark memorySize)
 
     addAndLinkBenchmark(RowMajorSortBenchmark engine testUtil)
