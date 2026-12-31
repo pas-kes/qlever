@@ -336,12 +336,13 @@ class IndexNestedLoopJoin {
   // Same as `equalRangeGeneral`, but faster if only a few of the `Id`s are of
   // type `LocalVocabIndex`.
   //
-  // NOTE: The loop only compares bits and never calls a function that returns
-  // to the loop. For a `LocalVocabIndex` or a match, a separate function
-  // searches the remaining rows. With a call inside of the loop, the bounds of
-  // the search have to survive the call. When `matchLeft` is inlined into a
-  // large function, GCC then keeps them on the stack, and each step has to wait
-  // for a store and a load.
+  // NOTE: The bits of a `LocalVocabIndex` are a pointer, so they don't tell how
+  // its word compares to other words. The loop only compares bits and never
+  // calls a function that returns to the loop. For a `LocalVocabIndex` or a
+  // match, a separate function searches the remaining rows. With a call inside
+  // of the loop, the bounds of the search have to survive the call. When
+  // `matchLeft` is inlined into a large function, GCC then keeps them on the
+  // stack, and each step has to wait for a store and a load.
   template <typename It>
   static RowRange equalRange(It begin, size_t lower, size_t upper, Id id) {
     if (id.getDatatype() == Datatype::LocalVocabIndex) [[unlikely]] {
