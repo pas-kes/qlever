@@ -87,6 +87,9 @@ struct SplitLayoutIdBitRepresentation {
 
   // Equal iff the datatype and the payload are equal, like `compareThreeWay`
   // above.
+  //
+  // NOTE: Not defaulted, because only the lowest byte of `datatype_` may be
+  // compared (see `datatype()`).
   constexpr bool operator==(const SplitLayoutIdBitRepresentation& other) const {
     return isEqual(datatype(), payload_, other.datatype(), other.payload_);
   }
