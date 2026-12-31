@@ -133,6 +133,9 @@ struct SplitLayoutIdBitRepresentation {
 
   // Enable hashing in abseil (required by `ad_utility::HashSet` and
   // `ad_utility::HashMap`).
+  //
+  // NOTE: Not with `QL_DEFINE_DEFAULTED_HASH`, because only the lowest byte of
+  // `datatype_` may be hashed (see `datatype()`).
   template <typename H>
   friend H AbslHashValue(H hashState,
                          const SplitLayoutIdBitRepresentation& rep) {

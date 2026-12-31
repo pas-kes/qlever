@@ -309,8 +309,7 @@ class BasicIdRef
   BasicIdRef(
       std::conditional_t<IsConst, const SplitLayoutId&, SplitLayoutId&> id)
       : Base{&id.bits_.payload_,
-             reinterpret_cast<std::conditional_t<
-                 IsConst, const Id::DatatypeType*, Id::DatatypeType*>>(
+             reinterpret_cast<typename Base::DatatypePointer>(
                  &id.bits_.datatype_)} {
     // The datatype byte is the lowest byte of the `datatype_` word.
     static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__);
